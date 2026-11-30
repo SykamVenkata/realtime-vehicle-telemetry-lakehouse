@@ -16,6 +16,9 @@ variables:
     default: Standard_D4ds_v5
   spark_version:
     default: 15.4.x-scala2.12
+  alert_email:
+    description: Who is emailed when a health check is CRITICAL
+    default: data-engineering@example.com
 
 targets:
   dev:
@@ -82,3 +85,32 @@ resources:
             - task_key: daily_summary
           spark_python_task:
             python_file: ./pipelines/maintenance.py
+
+    telemetry_health:
+      name: telemetry-health
+      # Fails (exit code 2) when any check is CRITICAL, which sends the email.
+      schedule:
+        quartz_cron_expression: "0 0/15 * * * ?"
+        timezone_id: UTC
+      email_notifications:
+        on_failure:
+          - ${var.alert_email}
+      job_clusters:
+        - job_cluster_key: health
+          new_cluster:
+            spark_version: ${var.spark_version}
+            node_type_id: ${var.node_type}
+            num_workers: 0
+            data_security_mode: SINGLE_USER
+            spark_conf:
+              spark.master: "local[*]"
+              spark.databricks.cluster.profile: singleNode
+            custom_tags:
+              ResourceClass: SingleNode
+            spark_env_vars:
+              LAKEHOUSE_ROOT: ${var.lakehouse_root}
+      tasks:
+        - task_key: pipeline_health
+          job_cluster_key: health
+          spark_python_task:
+            python_file: ./pipelines/pipeline_health.py

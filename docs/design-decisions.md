@@ -71,7 +71,35 @@ string comes from a Databricks secret scope, never from code.
   the partitioning and the maintenance job; the open-source version is kept
   here so the project runs anywhere.
 
-## 8. Cost
+## 8. Observability built from Spark's own progress events
+
+Spark already measures every micro-batch; the work is keeping those numbers
+and acting on them.
+
+- **Listener, not log scraping.** A `StreamingQueryListener` receives a
+  structured progress event per batch, including source metrics such as
+  Kafka's `maxOffsetsBehindLatest`. No log parsing, no extra agent, and the
+  same code runs locally and on Databricks.
+- **Buffered writes off the listener thread.** Spark delivers listener events
+  on one thread, so a slow listener delays all of them. The listener only
+  appends to an in-memory buffer; a background thread writes it to Delta every
+  30 seconds. One commit per 30 seconds instead of one per micro-batch also
+  keeps the monitoring table from filling with tiny files.
+- **Monitoring can't take the pipeline down.** A failed write keeps its rows
+  for the next try, the buffer is capped, and a terminating query flushes
+  immediately so its error is recorded before the job exits.
+- **Idle is alive.** Since Spark 3.5 a query with no new data reports an idle
+  event instead of an empty batch. Those count as a heartbeat, so a quiet
+  night isn't mistaken for a dead stream.
+- **Checks grade, the scheduler alerts.** The health job only decides
+  `OK` / `WARN` / `CRITICAL` and fails on `CRITICAL`; the Databricks job's own
+  notifications deliver the alert. Swapping email for Teams or PagerDuty is a
+  configuration change, not code. The grading logic is pure Python, so every
+  rule is unit tested without Spark.
+- **Freshness is measured where users feel it.** Rather than only watching
+  the jobs, one check looks at the data: how old the newest Silver row is.
+
+## 9. Cost
 
 - Event Hubs Standard with 1 throughput unit handles about 1,000 events per
   second, which covers a 500 to 1,000 vehicle simulation.

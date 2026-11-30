@@ -7,7 +7,7 @@ silently lost and bad records can be fixed and replayed.
     python pipelines/silver_cleanse.py --lakehouse-root ./data/lakehouse
 """
 
-from _common import run_queries, wait_for_delta  # must come first: puts src/ on sys.path
+from _common import run_queries, start_monitoring, wait_for_delta  # must come first: puts src/ on sys.path
 from telemetry.config import apply_trigger, parse_args
 from telemetry.spark import get_spark
 from telemetry.transforms import (
@@ -23,6 +23,7 @@ def main(argv=None) -> None:
     cfg = parse_args("Cleanse Bronze telemetry into Silver.", argv)
     spark = get_spark("telemetry-silver")
     wait_for_delta(spark, cfg.paths.bronze)
+    monitor = start_monitoring(spark, cfg, job="silver")
 
     bronze = spark.readStream.format("delta").load(cfg.paths.bronze)
     flagged = add_quality_flags(parse_events(bronze))
@@ -48,7 +49,7 @@ def main(argv=None) -> None:
         apply_trigger(silver_writer, cfg.trigger).start(cfg.paths.silver),
         apply_trigger(quarantine_writer, cfg.trigger).start(cfg.paths.quarantine),
     ]
-    run_queries(spark, queries, cfg.await_termination)
+    run_queries(spark, queries, cfg.await_termination, monitor)
 
 
 if __name__ == "__main__":
