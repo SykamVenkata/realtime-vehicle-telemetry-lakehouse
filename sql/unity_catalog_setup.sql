@@ -14,6 +14,7 @@ CREATE CATALOG IF NOT EXISTS telemetry;
 CREATE SCHEMA IF NOT EXISTS telemetry.bronze;
 CREATE SCHEMA IF NOT EXISTS telemetry.silver;
 CREATE SCHEMA IF NOT EXISTS telemetry.gold;
+CREATE SCHEMA IF NOT EXISTS telemetry.monitoring;
 
 CREATE TABLE IF NOT EXISTS telemetry.bronze.vehicle_telemetry_raw
   LOCATION 'abfss://lakehouse@<account>.dfs.core.windows.net/bronze/vehicle_telemetry_raw';
@@ -27,6 +28,10 @@ CREATE TABLE IF NOT EXISTS telemetry.gold.vehicle_alerts
   LOCATION 'abfss://lakehouse@<account>.dfs.core.windows.net/gold/vehicle_alerts';
 CREATE TABLE IF NOT EXISTS telemetry.gold.fleet_daily_summary
   LOCATION 'abfss://lakehouse@<account>.dfs.core.windows.net/gold/fleet_daily_summary';
+CREATE TABLE IF NOT EXISTS telemetry.monitoring.stream_progress
+  LOCATION 'abfss://lakehouse@<account>.dfs.core.windows.net/_monitoring/stream_progress';
+CREATE TABLE IF NOT EXISTS telemetry.monitoring.pipeline_health
+  LOCATION 'abfss://lakehouse@<account>.dfs.core.windows.net/_monitoring/pipeline_health';
 
 -- Governance: analysts read Gold only; engineers own every layer.
 GRANT USE CATALOG ON CATALOG telemetry TO `data-analysts`;
