@@ -8,7 +8,12 @@
     python pipelines/gold_stream.py --lakehouse-root ./data/lakehouse
 """
 
-from _common import merge_into, run_queries, wait_for_delta  # must come first: puts src/ on sys.path
+from _common import (  # must come first: puts src/ on sys.path
+    merge_into,
+    run_queries,
+    start_monitoring,
+    wait_for_delta,
+)
 from telemetry.config import apply_trigger, parse_args
 from telemetry.spark import get_spark
 from telemetry.transforms import detect_alerts, minute_metrics
@@ -21,6 +26,7 @@ def main(argv=None) -> None:
     cfg = parse_args("Build streaming Gold tables from Silver.", argv)
     spark = get_spark("telemetry-gold")
     wait_for_delta(spark, cfg.paths.silver)
+    monitor = start_monitoring(spark, cfg, job="gold")
 
     silver = spark.readStream.format("delta").load(cfg.paths.silver)
 
@@ -48,7 +54,7 @@ def main(argv=None) -> None:
         apply_trigger(metrics_writer, cfg.trigger).start(),
         apply_trigger(alerts_writer, cfg.trigger).start(cfg.paths.gold_alerts),
     ]
-    run_queries(spark, queries, cfg.await_termination)
+    run_queries(spark, queries, cfg.await_termination, monitor)
 
 
 if __name__ == "__main__":

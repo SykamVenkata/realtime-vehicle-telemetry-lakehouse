@@ -52,8 +52,25 @@ def merge_into(batch_df, path: str, keys: list[str], partition_by: str) -> None:
     )
 
 
-def run_queries(spark, queries: list, await_termination: bool) -> None:
+def start_monitoring(spark, cfg, job: str):
+    """Record every micro-batch of this job's streams to ``_monitoring/stream_progress``.
+
+    Returns the flusher (or None when monitoring is off); pass it to ``run_queries``.
+    """
+    if not cfg.monitoring:
+        return None
+    from telemetry.monitor import start_monitoring as _start
+
+    return _start(spark, job, cfg.paths.stream_progress)
+
+
+def run_queries(spark, queries: list, await_termination: bool, monitor=None) -> None:
     names = ", ".join(q.name or q.id for q in queries)
     print(f"[stream] started: {names}", flush=True)
-    if await_termination:
+    if not await_termination:
+        return
+    try:
         spark.streams.awaitAnyTermination()
+    finally:
+        if monitor is not None:
+            monitor.stop()

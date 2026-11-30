@@ -3,7 +3,7 @@
 python pipelines/bronze_ingest.py --lakehouse-root ./data/lakehouse
 """
 
-from _common import run_queries  # must come first: puts src/ on sys.path
+from _common import run_queries, start_monitoring  # must come first: puts src/ on sys.path
 from telemetry.config import apply_trigger, kafka_source_options, parse_args
 from telemetry.spark import get_spark
 from telemetry.transforms import bronze_from_kafka
@@ -12,6 +12,7 @@ from telemetry.transforms import bronze_from_kafka
 def main(argv=None) -> None:
     cfg = parse_args("Ingest raw telemetry into the Bronze Delta table.", argv)
     spark = get_spark("telemetry-bronze", with_kafka=True)
+    monitor = start_monitoring(spark, cfg, job="bronze")
 
     raw = spark.readStream.format("kafka").options(**kafka_source_options(cfg, spark)).load()
 
@@ -24,7 +25,7 @@ def main(argv=None) -> None:
         .partitionBy("ingest_date")
     )
     query = apply_trigger(writer, cfg.trigger).start(cfg.paths.bronze)
-    run_queries(spark, [query], cfg.await_termination)
+    run_queries(spark, [query], cfg.await_termination, monitor)
 
 
 if __name__ == "__main__":

@@ -44,6 +44,14 @@ class Paths:
     def gold_daily(self) -> str:
         return f"{self.root}/gold/fleet_daily_summary"
 
+    @property
+    def stream_progress(self) -> str:
+        return f"{self.root}/_monitoring/stream_progress"
+
+    @property
+    def pipeline_health(self) -> str:
+        return f"{self.root}/_monitoring/pipeline_health"
+
     def checkpoint(self, name: str) -> str:
         return f"{self.root}/_checkpoints/{name}"
 
@@ -55,6 +63,7 @@ class JobConfig:
     topic: str
     max_offsets_per_trigger: int
     await_termination: bool
+    monitoring: bool = True
 
 
 def parse_args(description: str, argv: list[str] | None = None) -> JobConfig:
@@ -74,6 +83,12 @@ def parse_args(description: str, argv: list[str] | None = None) -> JobConfig:
         "--max-offsets-per-trigger", type=int, default=int(os.getenv("MAX_OFFSETS_PER_TRIGGER", "200000"))
     )
     p.add_argument("--no-await", action="store_true", help="start the query and return")
+    p.add_argument(
+        "--no-monitoring",
+        action="store_true",
+        default=os.getenv("MONITORING_ENABLED", "true").lower() in ("0", "false", "no"),
+        help="don't record stream progress to _monitoring/stream_progress",
+    )
     a = p.parse_args(argv)
     return JobConfig(
         paths=Paths(a.lakehouse_root.rstrip("/")),
@@ -81,6 +96,7 @@ def parse_args(description: str, argv: list[str] | None = None) -> JobConfig:
         topic=a.topic,
         max_offsets_per_trigger=a.max_offsets_per_trigger,
         await_termination=not a.no_await,
+        monitoring=not a.no_monitoring,
     )
 
 
