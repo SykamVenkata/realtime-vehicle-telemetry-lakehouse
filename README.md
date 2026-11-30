@@ -37,6 +37,8 @@ flowchart LR
     S --> GD
     GM & GA & GD --> BI
     UC -.governs.- Lakehouse
+    B & S & GM & GA -. progress .-> M["Monitoring<br/>stream_progress · pipeline_health"]
+    M -. CRITICAL .-> AL["Job failure email"]
 ```
 
 ## What it demonstrates
@@ -49,6 +51,7 @@ flowchart LR
 | Data quality | 13 rules defined once ([quality.py](src/telemetry/quality.py)); bad records go to a quarantine table with the rules they broke |
 | Live serving | Update-mode aggregation upserted with `MERGE`, so each minute appears within one trigger |
 | Governance | Unity Catalog external location, schema-level grants, column masks on GPS coordinates |
+| Observability | A `StreamingQueryListener` records every micro-batch (throughput, batch time, state size, Event Hubs backlog) to Delta; a health job checks heartbeat, lag, freshness and quarantine rate every 15 minutes and alerts on CRITICAL |
 | Performance | Date partitioning, compaction, Z-Order by `vehicle_id`, vacuum |
 | Infrastructure as code | Terraform for Event Hubs, ADLS Gen2, Databricks and the Unity Catalog access connector |
 | Deployment | Databricks Asset Bundle for the streaming and daily jobs |
@@ -68,6 +71,7 @@ After a couple of minutes:
 
 ```bash
 make show        # row counts per layer, quarantine reasons, latest metrics, alerts, latency
+make health      # pipeline health checks: heartbeat, throughput, freshness, quarantine rate
 make demo-batch  # daily summary + compaction, Z-Order and vacuum
 make down        # stop (data stays in ./data)
 ```
@@ -97,6 +101,8 @@ Screenshots: docs/img/dashboard.png, docs/img/spark-ui.png
 | Gold | `vehicle_minute_metrics` | vehicle × minute | speed, temperature, energy, harsh brakes, km driven, last position |
 | Gold | `vehicle_alerts` | one alert | high engine temperature, low battery, low fuel, harsh braking |
 | Gold | `fleet_daily_summary` | day × powertrain | active vehicles, km, harsh brakes, vehicles with fault codes |
+| Monitoring | `stream_progress` | one micro-batch (or start, idle, stop) per query | rows in, rows/s, batch time, state size, source backlog, errors |
+| Monitoring | `pipeline_health` | check × run | `OK` / `WARN` / `CRITICAL`, measured value, threshold |
 
 ## Data quality rules
 
@@ -111,16 +117,48 @@ expression (used by the Silver stream) and a Python predicate (used by the tests
 The generator injects duplicates (1%), late readings 5 to 15 minutes old (2%) and
 defective records (0.5%) so each of these paths is exercised continuously.
 
+## Monitoring and alerting
+
+A streaming job that silently stops is worse than one that crashes, so the
+pipeline watches itself:
+
+1. **Capture.** Each streaming job registers a `StreamingQueryListener`
+   ([monitor.py](src/telemetry/monitor.py)). Every micro-batch becomes a row in
+   `_monitoring/stream_progress`: input and processed rows per second, batch
+   duration, state store size, watermark, and how far behind Event Hubs the
+   reader is. Rows are buffered and written every 30 seconds by a background
+   thread, so monitoring never slows the stream, and a failed write never
+   stops it.
+2. **Check.** `pipelines/pipeline_health.py` runs every 15 minutes and grades
+   each check `OK`, `WARN` or `CRITICAL`
+   ([observability.py](src/telemetry/observability.py)):
+
+   | Check | Fires when |
+   | --- | --- |
+   | `heartbeat` | a query reported nothing for 5 minutes, or terminated (the error is kept) |
+   | `throughput` | processing was slower than arrival in each of the last 5 busy batches |
+   | `batch_duration` | p95 micro-batch time is over 60 s (warn) or 180 s (critical) |
+   | `source_backlog` | more than 500,000 Event Hubs messages are waiting |
+   | `freshness` | the newest Silver row is older than 3 minutes (warn) or 10 minutes (critical) |
+   | `quarantine_rate` | over 2% (warn) or 10% (critical) of the last hour's records failed a rule |
+
+   Every threshold can be changed with an environment variable.
+3. **Alert.** Results are appended to `_monitoring/pipeline_health`. On any
+   `CRITICAL` the job exits with an error, so the Databricks job's failure
+   email fires. Dashboard queries 7 to 10 in
+   [dashboard_queries.sql](sql/dashboard_queries.sql) chart throughput,
+   backlog, state size, the status board and recent failures.
+
 ## Design decisions
 
-Watermark sizes, quarantine versus drop, update mode with MERGE, partitioning
-and cost: **[docs/design-decisions.md](docs/design-decisions.md)**.
+Watermark sizes, quarantine versus drop, update mode with MERGE, partitioning,
+monitoring and cost: **[docs/design-decisions.md](docs/design-decisions.md)**.
 
 ## Repository layout
 
 ```
-src/telemetry/        event contract, quality rules, generator, transforms, config
-pipelines/            bronze_ingest · silver_cleanse · gold_stream · gold_daily_summary · maintenance
+src/telemetry/        event contract, quality rules, generator, transforms, config, observability
+pipelines/            bronze_ingest · silver_cleanse · gold_stream · gold_daily_summary · maintenance · pipeline_health
 tests/                unit tests and Spark tests
 infra/terraform/      Azure infrastructure
 sql/                  Unity Catalog setup and dashboard queries

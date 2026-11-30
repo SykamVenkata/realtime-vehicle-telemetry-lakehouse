@@ -43,3 +43,39 @@ ORDER BY records DESC;
 SELECT percentile_approx(ingest_delay_s, array(0.5, 0.95)) AS p50_p95_seconds
 FROM telemetry.silver.vehicle_telemetry
 WHERE ingested_at >= current_timestamp() - INTERVAL 1 HOUR;
+
+-- ---------------------------------------------------------------------------
+-- Pipeline observability (telemetry.monitoring)
+-- ---------------------------------------------------------------------------
+
+-- 7. Throughput and batch duration per streaming query, by minute, last hour
+SELECT date_trunc('MINUTE', progress_ts) AS minute, query_name,
+       sum(num_input_rows) AS rows_in,
+       round(avg(processed_rows_per_s)) AS avg_processed_per_s,
+       round(max(batch_duration_ms) / 1000, 1) AS max_batch_s
+FROM telemetry.monitoring.stream_progress
+WHERE event = 'progress' AND progress_ts >= current_timestamp() - INTERVAL 1 HOUR
+GROUP BY ALL
+ORDER BY minute, query_name;
+
+-- 8. Event Hubs backlog and streaming state size over the last hour
+SELECT date_trunc('MINUTE', progress_ts) AS minute, query_name,
+       max(source_offsets_behind) AS offsets_behind,
+       max(state_rows) AS state_rows,
+       round(max(state_memory_bytes) / 1048576, 1) AS state_mb
+FROM telemetry.monitoring.stream_progress
+WHERE event = 'progress' AND progress_ts >= current_timestamp() - INTERVAL 1 HOUR
+GROUP BY ALL
+ORDER BY minute, query_name;
+
+-- 9. Latest result of every health check (the status board)
+SELECT check_name, subject, status, value, threshold, message, checked_at
+FROM telemetry.monitoring.pipeline_health
+WHERE checked_at = (SELECT max(checked_at) FROM telemetry.monitoring.pipeline_health)
+ORDER BY CASE status WHEN 'CRITICAL' THEN 0 WHEN 'WARN' THEN 1 ELSE 2 END, check_name, subject;
+
+-- 10. Query failures and restarts, last 7 days
+SELECT progress_ts, job, query_name, event, error
+FROM telemetry.monitoring.stream_progress
+WHERE event IN ('started', 'terminated') AND progress_date >= current_date() - 7
+ORDER BY progress_ts DESC;
